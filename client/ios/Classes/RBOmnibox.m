@@ -156,6 +156,10 @@
 }
 
 - (void)applyPlaceholderAppearance {
+    if (![self.field respondsToSelector:@selector(setAttributedPlaceholder:)]) {
+        self.field.placeholder = @"Search or enter address";
+        return;
+    }
     if ([RBTheme usesClassicAppearance]) {
         // iOS 6's UITextField keeps pointers into its attributed backing store
         // while it enters first-responder state. Replacing that store from the
@@ -182,6 +186,11 @@
 
 - (void)displayCommittedURL {
     NSString *url = self.committedURL ?: @"";
+    BOOL supportsAttributedText = [self.field respondsToSelector:@selector(setAttributedText:)];
+    if (!supportsAttributedText) {
+        self.field.text = url;
+        return;
+    }
     NSURL *parsed = [NSURL URLWithString:url];
     NSString *host = [parsed host];
     if (![host length] || ![url length]) {
@@ -347,7 +356,9 @@
     // Prepare editable text before UIKit starts its responder transition. In
     // particular, never replace attributedText from textFieldDidBeginEditing:
     // on iOS 6; doing so reproducibly crashes inside UIKit's touch dispatcher.
-    textField.attributedText = nil;
+    if ([textField respondsToSelector:@selector(setAttributedText:)]) {
+        textField.attributedText = nil;
+    }
     textField.font = [RBTheme fontOfSize:15.0 bold:NO];
     textField.textColor = [RBTheme primaryTextColor];
     textField.text = self.committedURL ?: @"";

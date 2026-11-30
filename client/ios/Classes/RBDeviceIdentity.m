@@ -157,7 +157,20 @@ static NSError *RBKeyError(OSStatus status, NSString *message) {
     CC_SHA256([message bytes], (CC_LONG)[message length], digest);
     size_t signatureLength = SecKeyGetBlockSize(privateKey);
     NSMutableData *signature = [NSMutableData dataWithLength:signatureLength];
+#ifdef SURF_IOS5_STARTUP
+    static const unsigned char sha256Prefix[] = {
+        0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+        0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20
+    };
+    NSMutableData *digestInfo = [NSMutableData dataWithBytes:sha256Prefix
+                                                      length:sizeof(sha256Prefix)];
+    [digestInfo appendBytes:digest length:sizeof(digest)];
+    status = SecKeyRawSign(privateKey, kSecPaddingPKCS1,
+                           [digestInfo bytes], [digestInfo length],
+                           [signature mutableBytes], &signatureLength);
+#else
     status = SecKeyRawSign(privateKey, kSecPaddingPKCS1SHA256, digest, sizeof(digest), [signature mutableBytes], &signatureLength);
+#endif
     CFRelease(privateKey);
     if (status != errSecSuccess) {
         if (error) *error = RBKeyError(status, @"Could not prove this device's identity");

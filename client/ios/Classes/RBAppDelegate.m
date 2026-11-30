@@ -7,7 +7,11 @@
 @implementation RBAppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+#ifdef SURF_IOS5_STARTUP
+    NSLog(@"Surf iOS5: app delegate entered");
+#else
     RBInstallCrashHandlers();
+#endif
     RBLogEvent(@"application", @"info", @{@"state": @"launching"}, @"Application launching");
 
     // Mobile pages are the natural default on the touch-first Surf client.
@@ -17,9 +21,15 @@
         RBDefaultsDarkModeKey: @NO,
         RBDefaultsBottomBrowserBarKey: @YES
     }];
+#ifdef SURF_IOS5_STARTUP
+    NSLog(@"Surf iOS5: creating root controller");
+#endif
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     self.window.rootViewController = [[RBRootViewController alloc] init];
     [self.window makeKeyAndVisible];
+#ifdef SURF_IOS5_STARTUP
+    NSLog(@"Surf iOS5: root window visible");
+#endif
     NSURL *launchURL = [launchOptions objectForKey:UIApplicationLaunchOptionsURLKey];
     if (launchURL) {
         dispatch_async(dispatch_get_main_queue(), ^{

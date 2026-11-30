@@ -69,7 +69,11 @@ static const int kRBMaxResyncs = 3;
     volatile int32_t _resyncPending;
     unsigned int _generation;
 }
+#if OS_OBJECT_USE_OBJC
 @property(nonatomic, strong) dispatch_queue_t queue;
+#else
+@property(nonatomic, assign) dispatch_queue_t queue;
+#endif
 @property(nonatomic, strong) RBH264SampleBuilder *sampleBuilder;
 @property(nonatomic, assign) BOOL waitingForIDR;
 @property(nonatomic, assign) int32_t queued;
@@ -218,6 +222,9 @@ static void RBDecodeCallback(void *refcon, void *frameRefcon, OSStatus status,
 - (void)dealloc {
     [self clearPendingOutput];
     [self teardownSession];
+#if !OS_OBJECT_USE_OBJC
+    if (_queue) dispatch_release(_queue);
+#endif
 }
 
 - (void)feedAU:(NSData *)au idr:(BOOL)idr metadata:(RBFrameMetadata *)metadata {
@@ -334,11 +341,20 @@ static void RBDecodeCallback(void *refcon, void *frameRefcon, OSStatus status,
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     const void *destKeys[] = {
         kCVPixelBufferPixelFormatTypeKey,
+#ifndef SURF_IOS5_STARTUP
         kCVPixelBufferOpenGLESCompatibilityKey,
+#endif
         kCVPixelBufferIOSurfacePropertiesKey,
     };
-    const void *destValues[] = {pixfmt, kCFBooleanTrue, ioSurfaceAttrs};
-    CFDictionaryRef destAttrs = CFDictionaryCreate(NULL, destKeys, destValues, 3,
+    const void *destValues[] = {
+        pixfmt,
+#ifndef SURF_IOS5_STARTUP
+        kCFBooleanTrue,
+#endif
+        ioSurfaceAttrs,
+    };
+    CFDictionaryRef destAttrs = CFDictionaryCreate(NULL, destKeys, destValues,
+        sizeof(destKeys) / sizeof(destKeys[0]),
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFRelease(ioSurfaceAttrs);
     CFRelease(pixfmt);
