@@ -158,7 +158,11 @@ static BOOL RBReadAll(int fd, void *buf, NSUInteger len) {
 @property(nonatomic, assign) BOOL closeNotified;
 @property(nonatomic, strong) NSLock *writeLock;
 @property(nonatomic, strong) NSLock *tlsLock;
+#if OS_OBJECT_USE_OBJC
 @property(nonatomic, strong) dispatch_queue_t writeQueue;
+#else
+@property(nonatomic, assign) dispatch_queue_t writeQueue;
+#endif
 @property(nonatomic, strong) NSMutableArray *controlOutbox;
 @property(nonatomic, assign) BOOL controlDrainScheduled;
 @property(nonatomic, assign) SSLContextRef tlsContext;
@@ -733,6 +737,12 @@ static OSStatus RBSocketTLSWrite(SSLConnectionRef connection, const void *data, 
     BOOL ok = [self writeAll:[frame bytes] length:[frame length]];
     [self.writeLock unlock];
     if (!ok) [self close];
+}
+
+- (void)dealloc {
+#if !OS_OBJECT_USE_OBJC
+    if (_writeQueue) dispatch_release(_writeQueue);
+#endif
 }
 
 @end

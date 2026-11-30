@@ -51,7 +51,11 @@ typedef NS_ENUM(NSInteger, RBRendererIngressState) {
     NSUInteger _consecutiveBackpressureRecoveries;
     BOOL _layerFailureScheduled;
 }
+#if OS_OBJECT_USE_OBJC
 @property(nonatomic, strong) dispatch_queue_t queue;
+#else
+@property(nonatomic, assign) dispatch_queue_t queue;
+#endif
 @property(nonatomic, strong) RBH264SampleBuilder *sampleBuilder;
 @property(nonatomic, strong, readwrite) AVSampleBufferDisplayLayer *displayLayer;
 @property(nonatomic, assign, readwrite) NSUInteger acceptedFrames;
@@ -541,6 +545,9 @@ static NSString *RBDisplayLayerFailureNotification(void) {
 - (void)dealloc {
     [self stopObservingFailuresForLayer:self.displayLayer];
     [self.displayLayer stopRequestingMediaData];
+#if !OS_OBJECT_USE_OBJC
+    if (_queue) dispatch_release(_queue);
+#endif
 }
 
 @end

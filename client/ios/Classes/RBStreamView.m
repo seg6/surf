@@ -30,6 +30,9 @@ enum {
     NSUInteger _uniquePresentationCursor;
 }
 @property(nonatomic, strong) CALayer *systemDisplayLayer;
+@property(nonatomic, strong) CALayer *ios5ImageLayer;
+@property(nonatomic, assign) BOOL ios5ConversionPending;
+@property(nonatomic, assign) NSUInteger ios5RenderGeneration;
 @property(nonatomic, strong) CAEAGLLayer *legacyGLLayer;
 @property(nonatomic, assign, readwrite) BOOL usesSystemRenderer;
 @property(nonatomic, strong) EAGLContext *glContext;
@@ -82,6 +85,16 @@ static BOOL RBNeedsSynchronousGLPresentation(void) {
 }
 
 - (BOOL)setupGL {
+    if (self.ios5ImageLayer) return YES;
+    if ([[UIDevice currentDevice].systemVersion integerValue] == 5) {
+        CALayer *layer = [CALayer layer];
+        layer.frame = self.bounds;
+        layer.contentsGravity = kCAGravityResizeAspect;
+        layer.hidden = !self.videoActive;
+        self.ios5ImageLayer = layer;
+        [self.layer addSublayer:layer];
+        return YES;
+    }
     if (self.glContext) return YES;
     CAEAGLLayer *layer = [CAEAGLLayer layer];
     layer.frame = self.bounds;
@@ -172,6 +185,8 @@ static BOOL RBNeedsSynchronousGLPresentation(void) {
         _renderbuffer = 0;
     }
     if ([EAGLContext currentContext] == context) [EAGLContext setCurrentContext:nil];
+    [self.ios5ImageLayer removeFromSuperlayer];
+    self.ios5ImageLayer = nil;
     self.glContext = nil;
     [self.legacyGLLayer removeFromSuperlayer];
     self.legacyGLLayer = nil;
@@ -208,6 +223,7 @@ static BOOL RBNeedsSynchronousGLPresentation(void) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     self.systemDisplayLayer.frame = self.bounds;
+    self.ios5ImageLayer.frame = self.bounds;
     self.legacyGLLayer.frame = self.bounds;
     self.legacyGLLayer.contentsScale = self.contentScaleFactor;
     [CATransaction commit];
@@ -220,7 +236,7 @@ static BOOL RBNeedsSynchronousGLPresentation(void) {
 }
 
 - (void)startVideoDisplayLinkIfNeeded {
-    if (self.usesSystemRenderer || !self.glContext || self.videoDisplayLink ||
+    if (self.usesSystemRenderer || (!self.glContext && !self.ios5ImageLayer) || self.videoDisplayLink ||
         !self.videoActive || !self.window) return;
     self.videoDisplayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayVideoTick:)];
     self.videoDisplayLink.frameInterval = 1;
@@ -241,6 +257,11 @@ static BOOL RBNeedsSynchronousGLPresentation(void) {
     _videoActive = videoActive;
     self.systemDisplayLayer.hidden = !videoActive;
     self.legacyGLLayer.hidden = !videoActive;
+    self.ios5ImageLayer.hidden = !videoActive;
+    if (!videoActive) {
+        self.ios5RenderGeneration++;
+        self.ios5ImageLayer.contents = nil;
+    }
     if (videoActive) [self startVideoDisplayLinkIfNeeded];
     else {
         [self.videoDisplayLink invalidate];
@@ -263,7 +284,7 @@ static BOOL RBNeedsSynchronousGLPresentation(void) {
 
 - (void)installSystemDisplayLayer:(CALayer *)displayLayer {
     if (self.systemDisplayLayer == displayLayer) {
-        if (!displayLayer && !self.glContext && ![self setupGL])
+        if (!displayLayer && !self.glContext && !self.ios5ImageLayer && ![self setupGL])
             RBLogEvent(@"presentation", @"error", @{}, @"OpenGL fallback setup failed");
         return;
     }
@@ -499,9 +520,58 @@ static unsigned char RBClampByte(int value) {
     return presented;
 }
 
+static unsigned char RBClampRGB(int value) {
+    return value < 0 ? 0 : value > 255 ? 255 : value;
+}
+
+static CGImageRef RBCreateIOS5Image(CVPixelBufferRef buffer) {
+    if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+        CVPixelBufferGetPlaneCount(buffer) != 2 ||
+        CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return NULL;
+    size_t width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer);
+    const uint8_t *y = CVPixelBufferGetBaseAddressOfPlane(buffer, 0);
+    const uint8_t *uv = CVPixelBufferGetBaseAddressOfPlane(buffer, 1);
+    size_t yStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
+    size_t uvStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1);
+    if (!y || !uv || !width || !height || width > 4096 || height > 4096) {
+        CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+        return NULL;
+    }
+    NSMutableData *data = [NSMutableData dataWithLength:width * height * 4];
+    uint8_t *dst = data.mutableBytes;
+    for (size_t row = 0; row < height; row++) {
+        const uint8_t *luma = y + row * yStride;
+        const uint8_t *chroma = uv + (row >> 1) * uvStride;
+        for (size_t col = 0; col < width; col += 2) {
+            int u = chroma[col] - 128;
+            int v = chroma[col + 1] - 128;
+            int red = 409 * v + 128;
+            int green = -100 * u - 208 * v + 128;
+            int blue = 516 * u + 128;
+            size_t count = width - col >= 2 ? 2 : 1;
+            for (size_t pixel = 0; pixel < count; pixel++) {
+                int light = 298 * (luma[col + pixel] - 16);
+                *dst++ = RBClampRGB((light + red) >> 8);
+                *dst++ = RBClampRGB((light + green) >> 8);
+                *dst++ = RBClampRGB((light + blue) >> 8);
+                *dst++ = 255;
+            }
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    if (!provider) return NULL;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, space,
+        kCGImageAlphaNoneSkipLast, provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    return image;
+}
+
 - (void)displayVideoTick:(CADisplayLink *)displayLink {
     BOOL newFrame = _pendingBuffer != NULL;
-    if (!self.videoActive || !newFrame) return;
+    if (!self.videoActive || !newFrame || self.ios5ConversionPending) return;
     if (_currentBuffer) CVPixelBufferRelease(_currentBuffer);
     _currentBuffer = _pendingBuffer;
     RBFrameMetadata *metadata = self.pendingMetadata;
@@ -509,8 +579,33 @@ static unsigned char RBClampByte(int value) {
     self.pendingMetadata = self.queuedMetadata;
     _queuedBuffer = NULL;
     self.queuedMetadata = nil;
-    if (![self drawPixelBuffer:_currentBuffer]) return;
-    [self recordPresentationMetadata:metadata];
+    CALayer *layer = self.ios5ImageLayer;
+    if (!layer) {
+        if ([self drawPixelBuffer:_currentBuffer]) [self recordPresentationMetadata:metadata];
+        return;
+    }
+
+    self.ios5ConversionPending = YES;
+    NSUInteger generation = self.ios5RenderGeneration;
+    CVPixelBufferRef buffer = CVPixelBufferRetain(_currentBuffer);
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            CGImageRef image = RBCreateIOS5Image(buffer);
+            CVPixelBufferRelease(buffer);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.ios5ConversionPending = NO;
+                if (image && self.videoActive && self.ios5ImageLayer == layer &&
+                    self.ios5RenderGeneration == generation) {
+                    [CATransaction begin];
+                    [CATransaction setDisableActions:YES];
+                    layer.contents = (__bridge id)image;
+                    [CATransaction commit];
+                    [self recordPresentationMetadata:metadata];
+                }
+                if (image) CGImageRelease(image);
+            });
+        }
+    });
 }
 
 - (void)noteSystemFrameMetadata:(RBFrameMetadata *)metadata {

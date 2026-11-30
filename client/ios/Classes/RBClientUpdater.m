@@ -6,7 +6,9 @@
 #import <spawn.h>
 #import <sys/wait.h>
 
+#ifndef SURF_IOS5_STARTUP
 extern char **environ;
+#endif
 
 static NSString *const RBUpdateResultPath = @"/var/mobile/Library/Surf/update-result";
 
@@ -151,6 +153,9 @@ static NSString *const RBUpdateResultPath = @"/var/mobile/Library/Surf/update-re
 }
 
 - (void)installWithHash:(NSString *)hash version:(NSString *)version {
+#ifdef SURF_IOS5_STARTUP
+    [self fail:@"Install updates manually for the iOS 5 test build."];
+#else
     NSString *helper = @"/usr/libexec/surf-update-v2";
     if (![[NSFileManager defaultManager] isExecutableFileAtPath:helper]) {
         [self fail:@"This Surf build needs one final manual update before in-app updates are available"];
@@ -202,6 +207,7 @@ static NSString *const RBUpdateResultPath = @"/var/mobile/Library/Surf/update-re
             }
         });
     });
+#endif
 }
 
 - (NSDictionary *)installResult {

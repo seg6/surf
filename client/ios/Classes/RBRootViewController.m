@@ -1,5 +1,7 @@
 #import "RBRootViewController.h"
+#ifndef SURF_IOS5_STARTUP
 #import "RBActionActivity.h"
+#endif
 #import "RBActionMenuController.h"
 #import "RBChromeBar.h"
 #import "RBBrowserStateView.h"
@@ -1746,6 +1748,7 @@ didReplaceSystemDisplayLayer:(CALayer *)displayLayer {
     [self presentMoreFromButton:button];
 }
 
+#ifndef SURF_IOS5_STARTUP
 - (RBActionActivity *)activityForAction:(NSString *)action title:(NSString *)title icon:(RBIcon)icon {
     __weak RBRootViewController *weakSelf = self;
     return [[RBActionActivity alloc]
@@ -1834,6 +1837,12 @@ didReplaceSystemDisplayLayer:(CALayer *)displayLayer {
                                              applicationActivities:@[bookmark]];
     [self presentActivityController:controller fromButton:button];
 }
+
+#else
+- (void)presentShareFromButton:(UIButton *)button {
+    [self presentMoreFromButton:button];
+}
+#endif
 
 - (void)presentMoreFromButton:(UIButton *)button {
     [self dismissPopover];
@@ -2658,6 +2667,15 @@ didReplaceSystemDisplayLayer:(CALayer *)displayLayer {
 }
 
 - (BOOL)textField:(UITextField *)textField shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
+    if (textField == self.hiddenInput &&
+        [[[UIDevice currentDevice] systemVersion] integerValue] == 5) {
+        // iOS 5 can hang when the change notification resets the field and selection.
+        if (range.length) [self sendKeyName:@"Backspace" keyCode:8];
+        if ([string length]) {
+            [self.session sendMessage:@{@"t": @"key", @"text": string}];
+        }
+        return NO;
+    }
     return YES;
 }
 
